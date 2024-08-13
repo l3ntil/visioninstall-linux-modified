@@ -32,15 +32,15 @@ install-local:
 	@cd $(VISIONINSTALL_DRIVER_DIR) && ./scripts/install.kernel -s
 
 	@if [[ ! -f $(VISIONINSTALL_DRIVER_DIR)/install.log ]]; then \
-	    echo "File install.log not found, assuming successful installation."; \
-	    exit 0; \
+		echo "File install.log not found, assuming successful installation."; \
+		exit 0; \
 	fi && \
 	if grep -q "FAILED" $(VISIONINSTALL_DRIVER_DIR)/install.log; then \
-       echo "An error has occurred when installing the patched VisionInstall Driver."; \
-       echo "See $(VISIONINSTALL_DRIVER_DIR)/install.log for more details."; \
-       exit 1; \
-    else \
-       echo "Successfully installed patched VisionInstall driver."; \
+		echo "An error has occurred when installing the patched VisionInstall Driver."; \
+		echo "See $(VISIONINSTALL_DRIVER_DIR)/install.log for more details."; \
+		exit 1; \
+	else \
+		echo "Successfully installed patched VisionInstall driver."; \
     fi
 
 # Attempts to build the driver in a cloud VM (Linode).
