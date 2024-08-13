@@ -1,0 +1,30 @@
+stages:
+  - build
+
+cloud-build:
+  stage: build
+  image: docker.io/library/python:3.12-alpine3.19
+  # Sometimes installs time out
+  retry: 2
+  variables:
+    LINODE_TOKEN: $LINODE_TOKEN
+    SSH_KEY_PATH: ${CI_PROJECT_DIR}/.cloud_key_${CI_JOB_ID}
+    BUILDER_LABEL: ci-visioninstall-builder-${CI_JOB_ID}
+  artifacts:
+    paths:
+      - ${CI_PROJECT_DIR}/install.log
+      - ${CI_PROJECT_DIR}/config.log
+  before_script:
+    - apk add make openssh-keygen curl git openssh rsync
+    - pip install ansible -r https://raw.githubusercontent.com/linode/ansible_linode/main/requirements.txt
+    - ansible-galaxy collection install linode.cloud
+  script:
+    - ssh-keygen -q -t ed25519 -N '' -f "${SSH_KEY_PATH}"
+    - 'eval "$(ssh-agent)"'
+    - ssh-add ${SSH_KEY_PATH}
+    - make init
+    - make ANSIBLE_ARGS='-v --extra-vars="ssh_public_key_path=${SSH_KEY_PATH}.pub linode_label=${BUILDER_LABEL}"' cloud-build
+  after_script:
+    - make ANSIBLE_ARGS='-v --extra-vars="linode_label=${BUILDER_LABEL}"' cloud-destroy
+  rules:
+    - if: $CI_COMMIT_REF_PROTECTED == "true"

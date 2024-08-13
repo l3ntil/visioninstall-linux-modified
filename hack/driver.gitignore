@@ -1,0 +1,6 @@
+bin/
+diag/
+
+install.log
+config.log
+include/rgb133config.h
