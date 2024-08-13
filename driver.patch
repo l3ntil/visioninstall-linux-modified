@@ -1,0 +1,189 @@
+diff --git a/Makefile b/Makefile
+index 26b2ff3..1e27b88 100644
+--- a/Makefile
++++ b/Makefile
+@@ -108,16 +108,22 @@ dos2unix:
+ conftest: dos2unix
+ 	./scripts/rgb133config.sh gcc $(ARCH) $(KERNELDIR) $(PWD)/include test_linux_features
+ 
+-modules: conftest
+-	$(MAKE) -C $(KERNELDIR)/build M=$(PWD) V=$(VERBOSE) modules
+-
+-modules_install:
+-	$(MAKE) -C $(KERNELDIR)/build M=$(PWD) modules_install
+-	$(DEPMOD)
+-
+-firmware:
+-	@$(CP) $(RGB_X_DIR)/firmware/$(DGC133FW) /lib/firmware/$(DGC133FW)
+-
++modules: conftest
++	$(MAKE) -C $(KERNELDIR)/build M=$(PWD) V=$(VERBOSE) modules
++
++modules_install: $(KERNELDIR)/build/certs/signing_key.pem
++	$(MAKE) -C $(KERNELDIR)/build M=$(PWD) modules_install
++	$(DEPMOD)
++
++# This is necessary for us to self-sign the module during installation.
++$(KERNELDIR)/build/certs/signing_key.pem:
++	@cd $(KERNELDIR)/build/certs && \
++		openssl req -new -nodes -utf8 -sha512 -days 36500 \
++			-batch -x509 -config $(PWD)/configurations/x509.genkey -outform DER -out signing_key.x509 -keyout signing_key.pem
++
++firmware:
++	@$(CP) $(RGB_X_DIR)/firmware/$(DGC133FW) /lib/firmware/$(DGC133FW)
++
+ load: firmware
+ 	$(DEPMOD)
+ 	@scripts/load_rgb133.sh -f -r
+diff --git a/configurations/x509.genkey b/configurations/x509.genkey
+new file mode 100644
+index 0000000..b819f81
+--- /dev/null
++++ b/configurations/x509.genkey
+@@ -0,0 +1,16 @@
++[ req ]
++default_bits = 4096
++distinguished_name = req_distinguished_name
++prompt = no
++x509_extensions = myexts
++
++[ req_distinguished_name ]
++O = VisionInstall
++CN = VisionInstall patch signing key
++emailAddress = localhost@localhost
++
++[ myexts ]
++basicConstraints=critical,CA:FALSE
++keyUsage=digitalSignature
++subjectKeyIdentifier=hash
++authorityKeyIdentifier=keyid
+diff --git a/scripts/install.kernel b/scripts/install.kernel
+index 35f7100..3ed2578 100755
+--- a/scripts/install.kernel
++++ b/scripts/install.kernel
+@@ -23,10 +23,11 @@ usage ( )
+    fi
+ }
+ 
+-while getopts "sv" flag ; do
++while getopts "svh" flag ; do
+    case "$flag" in
+       s)SILENT="YES";;
+       v)VERSION="YES";;
++      h)NO_HARDWARE="YES";;
+       *)usage;;
+    esac
+ done
+diff --git a/scripts/install.sh b/scripts/install.sh
+index 8afa0de..a37b06b 100755
+--- a/scripts/install.sh
++++ b/scripts/install.sh
+@@ -10,6 +10,7 @@
+ SILENT="NO"
+ USER_MODE="NO"
+ VERSION="NO"
++NO_HARDWARE="NO"
+ 
+ # TYPE is set to appropriate driver in release build
+ TYPE=133
+@@ -50,8 +51,7 @@ fi
+ RT=""
+ if [ "$ARCH_BITS" = "64" ] ; then
+   KVER=`uname -r`
+-  PREEMPT_RT=`cat /boot/config-$KVER | grep "PREEMPT_RT"`
+-  if [ -n "$PREEMPT_RT" ] ; then
++  if [ -f /boot/config-$KVER ] && [ -n `cat /boot/config-$KVER | grep "PREEMPT_RT"` ] ; then
+      RT="RT."
+   fi
+ fi
+@@ -107,11 +107,12 @@ usage ( )
+    exit
+ }
+ 
+-while getopts "suvx" flag ; do
++while getopts "suvhx" flag ; do
+    case "$flag" in
+       s)SILENT="YES";;
+       u)USER_MODE="YES";;
+       v)VERSION="YES";;
++      h)NO_HARDWARE="YES";;
+       x)usage;;
+       *)usage;;
+    esac
+@@ -137,19 +138,6 @@ print_license ( )
+ 
+    if [ "$SILENT" = "YES" ] ; then
+       echo "Datapath Limited Software License has been automatically accepted."
+-      echo
+-      echo "[Press CTRL+C to cancel installation]"
+-      echo -n "Installation will commence in 10 seconds..."
+-      echo -n "\033[13D"
+-      COUNTDOWN="10"
+-      while [ $COUNTDOWN -gt 0 ] ; do
+-        sleep 1
+-        COUNTDOWN=$(($COUNTDOWN-1))
+-        echo -n " $COUNTDOWN"
+-        echo -n "\033[2D"
+-      done
+-      echo
+-      echo
+    else
+       echo "Do you wish to accept the Datapath Limited Software License and"
+       echo -n "continue with the installation (Y/N) [N]: "
+@@ -1299,8 +1287,11 @@ if [ $KVERSION -gt 1 ] ; then
+    install_sample_app
+    install_links
+    install_conf
+-   start_links
+-   upgrade_flash
++
++   if [ "$NO_HARDWARE" = "YES" ] ; then
++     start_links
++     upgrade_flash
++   fi
+ else
+    echo "Unsupported kernel version: $KERNELVERSION"
+    echo "Unsupported kernel version: $KERNELVERSION" >> install.log
+diff --git a/scripts/rgb133config.sh b/scripts/rgb133config.sh
+index ea87ed6..5a4cfb4 100755
+--- a/scripts/rgb133config.sh
++++ b/scripts/rgb133config.sh
+@@ -37,8 +37,8 @@ create_cflags()
+ {
+   BASE_CFLAGS="-D__KERNEL__ -Os \
+     -DKBUILD_BASENAME=\"#conftest$$\" -DKBUILD_MODNAME=\"#conftest$$\" \
+-    -nostdinc -isystem $SYSINC -Werror-implicit-function-declaration"
+-  
++    -nostdinc -isystem $SYSINC -Werror-implicit-function-declaration -fcf-protection"
++
+   if [ -e $KERNELSRCDIR ] ; then
+     if [ -e $KERNELSRCDIR/include/uapi ] ; then
+       SRC_CFLAGS="-I$KERNELSRCDIR/include/uapi"
+@@ -921,7 +921,7 @@ void dummy(void)
+ #include <media/v4l2-common.h>
+ $LOCAL_INCLUDE
+ 
+-int rgb133_s_std_fn(struct file* file, void*priv, v4l2_std_id norm)
++int rgb133_s_std_fn(struct file* file, void *priv, v4l2_std_id norm)
+ {
+   return 0;
+ }
+@@ -1116,7 +1116,7 @@ void dummy(void)
+   struct snd_card* cardDummy;
+   struct device deviceDummy;
+   int retDummy;
+-  const char* xidDummy = "dummy";
++  const char* xidDummy = \"dummy\";
+   
+   retDummy = snd_card_new(&deviceDummy, -1, xidDummy, 0, 32, &cardDummy);
+ }" > conftest$$.c
+@@ -1493,8 +1493,7 @@ void dummy(void)
+         ARCH=`uname -m | sed -e 's/i.86/i386/'`
+         if [ "$ARCH" != "i386" ] ; then
+           KVER=`uname -r`
+-          PREEMPT_RT=`cat /boot/config-$KVER | grep "PREEMPT_RT"`
+-          if [ -n "$PREEMPT_RT" ] ; then
++          if [ -f /boot/config-$KVER ] && [ -n `cat /boot/config-$KVER | grep "PREEMPT_RT"` ] ; then
+             echo "#define RGB133_CONFIG_RT_AND_UNDEFINED_KERNEL_STACK" >> conftest.h
+           fi
+         fi

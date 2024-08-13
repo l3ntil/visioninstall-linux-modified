@@ -1,0 +1,12 @@
+---
+- name: Destroy Build VM
+  hosts: localhost
+  vars:
+    linode_label: visioninstall-builder
+  tasks:
+    - name: Ensure the test instance is created
+      no_log: true
+      linode.cloud.instance:
+        label: "{{ linode_label }}"
+        state: absent
+      register: vm_destroy
