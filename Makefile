@@ -41,7 +41,7 @@ install-local:
 		exit 1; \
 	else \
 		echo "Successfully installed patched VisionInstall driver."; \
-    fi
+	fi
 
 # Attempts to build the driver in a cloud VM (Linode).
 # This is primarily use for CI/nightly testing purposes.
