@@ -40,19 +40,19 @@
 - name: Update the system's kernel and packages
   hosts: builder
   tasks:
-    - name: Update the system packages
-      become: yes
-      community.general.pacman:
-        update_cache: true
-        upgrade: true
-      register: upgrade
-
     - name: Install the Arch keyring
       become: yes
       community.general.pacman:
         name:
           - archlinux-keyring
         state: present
+
+    - name: Update the system packages
+      become: yes
+      community.general.pacman:
+        update_cache: true
+        upgrade: true
+      register: upgrade
 
     - name: Update repositories and install necessary packages
       become: yes
