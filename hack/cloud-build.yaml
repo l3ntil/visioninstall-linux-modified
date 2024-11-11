@@ -47,6 +47,13 @@
         upgrade: true
       register: upgrade
 
+    - name: Install the Arch keyring
+      become: yes
+      community.general.pacman:
+        name:
+          - archlinux-keyring
+        state: present
+
     - name: Update repositories and install necessary packages
       become: yes
       community.general.pacman:
