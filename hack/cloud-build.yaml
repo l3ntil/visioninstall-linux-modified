@@ -43,8 +43,8 @@
     - name: Update the mirrorlist
       become: yes
       shell: |
-        curl -o /etc/pacman.d/mirrorlist https://archlinux.org/mirrorlist/?country=US&protocol=http&protocol=https&ip_version=4;
-        sed -i 's/^#//g' /etc/pacman.d/mirrorlist && cat /etc/pacman.d/mirrorlist && pacman -Syyu --noconfirm;
+        curl -o /etc/pacman.d/mirrorlist 'https://archlinux.org/mirrorlist/?country=US&protocol=http&protocol=https&ip_version=4' && \
+        sed -i 's/^#//g' /etc/pacman.d/mirrorlist
 
     - name: Install archlinux-keyring
       become: yes
