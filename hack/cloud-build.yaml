@@ -110,6 +110,10 @@
 
 - name: Build the VisionInstall driver
   hosts: builder
+  vars:
+    local_driver_path: "{{ playbook_dir }}/../driver/"
+    local_install_log_path: "{{ playbook_dir }}/../install.log"
+    local_config_log_path: "{{ playbook_dir }}/../config.log"
   tasks:
     - block:
       - set_fact:
@@ -125,32 +129,46 @@
 
       - name: Copy the local project to the remote
         synchronize:
-          src: ../driver/
+          src: "{{ local_driver_path }}"
           dest: "{{ driver_path }}"
           rsync_opts:
             - "--exclude=.git"
 
       - name: Attempt to install the driver
-        shell: "cd {{ driver_path }} && ./scripts/install.kernel -sh"
+        shell: "./scripts/install.kernel -sh"
+        args:
+          chdir: "{{ driver_path }}"
         register: build
         failed_when: 'build.rc != 0'
 
       - name: Validate that "FAILED" does not occur in logs
-        shell: "! cat {{ driver_path }}/install.log | grep -qF 'FAILED'"
+        shell: |
+          if [ -f install.log ]; then
+            ! grep -qF 'FAILED' install.log
+          fi
+        args:
+          chdir: "{{ driver_path }}"
 
       always:
+        - name: Show install diagnostics
+          shell: |
+            for log in install.log config.log; do
+              echo "=== $log tail ==="
+              tail -n 160 "{{ driver_path }}/$log" 2>/dev/null || true
+            done
+          changed_when: false
+          failed_when: false
+
         - name: Copy install log to local machine
           fetch:
-            src: "~/{{ driver_path }}/install.log"
-            dest: "../install.log"
+            src: "{{ driver_path }}/install.log"
+            dest: "{{ local_install_log_path }}"
             flat: yes
-            remote_src: yes
-            ignore_errors: true
+            fail_on_missing: false
 
         - name: Copy config log to local machine
           fetch:
-            src: "~/{{ driver_path }}/config.log"
-            dest: "../config.log"
+            src: "{{ driver_path }}/config.log"
+            dest: "{{ local_config_log_path }}"
             flat: yes
-            remote_src: yes
-            ignore_errors: true
+            fail_on_missing: false

@@ -1,8 +1,8 @@
 diff --git a/Makefile b/Makefile
-index 26b2ff3..659418d 100644
+index 26b2ff3..813c98b 100644
 --- a/Makefile
 +++ b/Makefile
-@@ -68,11 +68,12 @@ RGB_X_DIR		:= $(obj)
+@@ -68,18 +68,19 @@ RGB_X_DIR		:= $(obj)
  RGB_X_INC		:= -I$(RGB_X_DIR)/include
  
  USER_C_FLAGS := \
@@ -17,6 +17,15 @@ index 26b2ff3..659418d 100644
  	
  BUILD_CFLAGS := -DRGB133_RELEASE_BUILD
  
+ ifeq ($(RGB133_USER_MODE),YES)
+-        EXTRA_CFLAGS    := $(RGB_X_INC) $(USER_C_FLAGS) $(BUILD_CFLAGS) -DRGB133_USER_MODE -Os $(ARCH_CFLAGS)
++        ccflags-y       := $(RGB_X_INC) $(USER_C_FLAGS) $(BUILD_CFLAGS) -DRGB133_USER_MODE -Os $(ARCH_CFLAGS)
+ else
+-        EXTRA_CFLAGS    := $(RGB_X_INC) $(USER_C_FLAGS) $(BUILD_CFLAGS) -Os $(ARCH_CFLAGS)
++        ccflags-y       := $(RGB_X_INC) $(USER_C_FLAGS) $(BUILD_CFLAGS) -Os $(ARCH_CFLAGS)
+ endif
+ 
+ SCRIPTS := $(wildcard ./scripts/*)
 @@ -111,10 +112,16 @@ conftest: dos2unix
  modules: conftest
  	$(MAKE) -C $(KERNELDIR)/build M=$(PWD) V=$(VERBOSE) modules
@@ -57,11 +66,55 @@ index 0000000..b819f81
 +keyUsage=digitalSignature
 +subjectKeyIdentifier=hash
 +authorityKeyIdentifier=keyid
+diff --git a/include/rgb133v4l2.h b/include/rgb133v4l2.h
+index 3b9c345..c808949 100644
+--- a/include/rgb133v4l2.h
++++ b/include/rgb133v4l2.h
+@@ -144,10 +144,27 @@ typedef struct _srgb133VideoTimings {
+ } srgb133VideoTimings;
+ 
+ 
+-#define RGB133_NUM_V4L2_IO_TYPES 4
+-extern const char* rgb133_v4l2_io_types[RGB133_NUM_V4L2_IO_TYPES];
+-
+-#define RGB133_V4L2_BAD_TPF_NUMERATOR   -2
++#define RGB133_NUM_V4L2_IO_TYPES 4
++extern const char* rgb133_v4l2_io_types[RGB133_NUM_V4L2_IO_TYPES];
++
++#ifdef __KERNEL__
++static inline const char* rgb133_v4l2_type_name(enum v4l2_buf_type type)
++{
++   switch(type)
++   {
++      case V4L2_BUF_TYPE_VIDEO_CAPTURE:
++         return "vid-cap";
++      case V4L2_BUF_TYPE_VIDEO_OUTPUT:
++         return "vid-out";
++      case V4L2_BUF_TYPE_PRIVATE:
++         return "private";
++      default:
++         return "unknown";
++   }
++}
++#endif
++
++#define RGB133_V4L2_BAD_TPF_NUMERATOR   -2
+ #define RGB133_V4L2_BAD_TPF_DENOMINATOR -1
+ 
+ #ifdef __KERNEL__
 diff --git a/scripts/install.kernel b/scripts/install.kernel
-index 35f7100..3ed2578 100755
+index 35f7100..5d1d103 100755
 --- a/scripts/install.kernel
 +++ b/scripts/install.kernel
-@@ -23,10 +23,11 @@ usage ( )
+@@ -9,6 +9,7 @@
+ 
+ SILENT="NO"
+ VERSION="NO"
++NO_HARDWARE="NO"
+ 
+ usage ( )
+ {
+@@ -23,31 +24,38 @@ usage ( )
     fi
  }
  
@@ -74,8 +127,40 @@ index 35f7100..3ed2578 100755
        *)usage;;
     esac
  done
+ 
+-SILENTARGS=""
++INSTALLARGS=""
+ if [ "$SILENT" = "YES" ] ; then
+-   SILENTARGS="-s"
++   INSTALLARGS="${INSTALLARGS}s"
+ fi
+-                        
++if [ "$NO_HARDWARE" = "YES" ] ; then
++   INSTALLARGS="${INSTALLARGS}h"
++fi
++if [ -n "$INSTALLARGS" ] ; then
++   INSTALLARGS="-$INSTALLARGS"
++fi
++
+ if [ -e install.sh ] ; then
+    if [ "$VERSION" = "YES" ] ; then
+       install.sh -v
+    else
+-      install.sh $SILENTARGS
++      install.sh $INSTALLARGS
+    fi
+ else
+    if [ -d scripts ] ; then
+       if [ "$VERSION" = "YES" ] ; then
+          scripts/install.sh -v
+       else
+-         scripts/install.sh $SILENTARGS
++         scripts/install.sh $INSTALLARGS
+       fi
+    else
+       echo "Failed to execute install.sh"
 diff --git a/scripts/install.sh b/scripts/install.sh
-index 8afa0de..a37b06b 100755
+index 8afa0de..ea0040e 100755
 --- a/scripts/install.sh
 +++ b/scripts/install.sh
 @@ -10,6 +10,7 @@
@@ -92,11 +177,24 @@ index 8afa0de..a37b06b 100755
    KVER=`uname -r`
 -  PREEMPT_RT=`cat /boot/config-$KVER | grep "PREEMPT_RT"`
 -  if [ -n "$PREEMPT_RT" ] ; then
-+  if [ -f /boot/config-$KVER ] && [ -n `cat /boot/config-$KVER | grep "PREEMPT_RT"` ] ; then
++  if [ -f /boot/config-$KVER ] && grep -q "PREEMPT_RT" /boot/config-$KVER ; then
       RT="RT."
    fi
  fi
-@@ -107,11 +107,12 @@ usage ( )
+@@ -93,7 +93,7 @@ print_sample_header ( )
+ usage ( )
+ {
+    print_header
+-   echo "Usage: $0 [-u] [-s]"
++   echo "Usage: $0 [-u] [-s] [-h]"
+    echo
+    echo "-u: Install the user mode driver."
+    echo "    Default mode is to install kernel mode"
+@@ -104,14 +104,16 @@ usage ( )
+    else
+       echo "-s: Silently install."
+    fi
++   echo "-h: Skip hardware startup and flash upgrade."
     exit
  }
  
@@ -110,7 +208,7 @@ index 8afa0de..a37b06b 100755
        x)usage;;
        *)usage;;
     esac
-@@ -137,19 +138,6 @@ print_license ( )
+@@ -137,19 +139,6 @@ print_license ( )
  
     if [ "$SILENT" = "YES" ] ; then
        echo "Datapath Limited Software License has been automatically accepted."
@@ -130,22 +228,22 @@ index 8afa0de..a37b06b 100755
     else
        echo "Do you wish to accept the Datapath Limited Software License and"
        echo -n "continue with the installation (Y/N) [N]: "
-@@ -1299,8 +1287,11 @@ if [ $KVERSION -gt 1 ] ; then
+@@ -1299,8 +1288,11 @@ if [ $KVERSION -gt 1 ] ; then
     install_sample_app
     install_links
     install_conf
 -   start_links
 -   upgrade_flash
 +
-+   if [ "$NO_HARDWARE" = "YES" ] ; then
-+     start_links
-+     upgrade_flash
++   if [ "$NO_HARDWARE" = "NO" ] ; then
++      start_links
++      upgrade_flash
 +   fi
  else
     echo "Unsupported kernel version: $KERNELVERSION"
     echo "Unsupported kernel version: $KERNELVERSION" >> install.log
 diff --git a/scripts/rgb133config.sh b/scripts/rgb133config.sh
-index ea87ed6..84d5680 100755
+index ea87ed6..a0a202e 100755
 --- a/scripts/rgb133config.sh
 +++ b/scripts/rgb133config.sh
 @@ -24,7 +24,10 @@ SRC_CFLAGS=""
@@ -159,19 +257,15 @@ index ea87ed6..84d5680 100755
  echo "ARCH:              $ARCH" >> config.log
  echo "SYSTEM INCLUDE:    $SYSINC" >> config.log
  echo "KERNEL SOURCE:     $KERNELDIR" >> config.log
-@@ -36,9 +39,9 @@ echo "pwd:               `pwd`" >> config.log
+@@ -35,7 +38,7 @@ echo "pwd:               `pwd`" >> config.log
+ 
  create_cflags()
  {
-   BASE_CFLAGS="-D__KERNEL__ -Os \
--    -DKBUILD_BASENAME=\"#conftest$$\" -DKBUILD_MODNAME=\"#conftest$$\" \
--    -nostdinc -isystem $SYSINC -Werror-implicit-function-declaration"
--  
-+    -std=$C_VERSION -DKBUILD_BASENAME=\"#conftest$$\" -DKBUILD_MODNAME=\"#conftest$$\" \
-+    -nostdinc -isystem $SYSINC -Werror-implicit-function-declaration -fcf-protection"
-+
-   if [ -e $KERNELSRCDIR ] ; then
-     if [ -e $KERNELSRCDIR/include/uapi ] ; then
-       SRC_CFLAGS="-I$KERNELSRCDIR/include/uapi"
+-  BASE_CFLAGS="-D__KERNEL__ -Os \
++  BASE_CFLAGS="-std=$C_VERSION -D__KERNEL__ -Os \
+     -DKBUILD_BASENAME=\"#conftest$$\" -DKBUILD_MODNAME=\"#conftest$$\" \
+     -nostdinc -isystem $SYSINC -Werror-implicit-function-declaration"
+   
 @@ -921,7 +924,7 @@ void dummy(void)
  #include <media/v4l2-common.h>
  $LOCAL_INCLUDE
@@ -196,7 +290,323 @@ index ea87ed6..84d5680 100755
            KVER=`uname -r`
 -          PREEMPT_RT=`cat /boot/config-$KVER | grep "PREEMPT_RT"`
 -          if [ -n "$PREEMPT_RT" ] ; then
-+          if [ -f /boot/config-$KVER ] && [ -n `cat /boot/config-$KVER | grep "PREEMPT_RT"` ] ; then
++          if [ -f /boot/config-$KVER ] && grep -q "PREEMPT_RT" /boot/config-$KVER ; then
              echo "#define RGB133_CONFIG_RT_AND_UNDEFINED_KERNEL_STACK" >> conftest.h
            fi
          fi
+@@ -1723,6 +1725,23 @@ void dummy(void)
+   esac
+ }
+ 
++append_config()
++{
++  echo "#define $1" >> conftest.h
++}
++
++header_has()
++{
++  grep -R "$1" "$2" >/dev/null 2>&1
++}
++
++define_if_header_has()
++{
++  if header_has "$1" "$2" ; then
++    append_config "$3"
++  fi
++}
++
+ if [ -e "$OUTPUTDIR/rgb133config.h" ] ; then
+   rm -f $OUTPUTDIR/rgb133config.h
+ fi
+@@ -1736,6 +1755,47 @@ case $5 in
+       rm -f conftest*.c
+       rm -f conftest*.o
+     done
++    # Probe headers for features the compiler tests miss outside Kbuild.
++    V4L2_IOCTL_H="$KERNELBLDDIR/include/media/v4l2-ioctl.h"
++    V4L2_DEV_H="$KERNELBLDDIR/include/media/v4l2-dev.h"
++    LINUX_MM_H="$KERNELBLDDIR/include/linux/mm.h"
++    SOUND_CORE_H="$KERNELBLDDIR/include/sound/core.h"
++
++    if [ -f "$V4L2_IOCTL_H" ] ; then
++      append_config RGB133_CONFIG_HAVE_V4L2_IOCTL
++    fi
++
++    if header_has "get_user_pages(unsigned long start" "$LINUX_MM_H" && \
++       header_has "struct page \*\*pages)" "$LINUX_MM_H" ; then
++      append_config RGB133_CONFIG_HAVE_GET_USER_PAGES_4_ARGUMENTS
++    fi
++
++    define_if_header_has "sg_set_page" "$KERNELBLDDIR/include/linux/scatterlist.h" RGB133_CONFIG_HAVE_SG_SET_PAGE
++    define_if_header_has "sg_init_table" "$KERNELBLDDIR/include/linux/scatterlist.h" RGB133_CONFIG_HAVE_SG_INIT_TABLE
++    define_if_header_has "fault)(struct vm_fault" "$LINUX_MM_H" RGB133_CONFIG_HAVE_VMA_FAULT
++    if header_has "typedef.*vm_fault_t" "$KERNELBLDDIR/include/linux/mm_types.h" || \
++       header_has "typedef.*vm_fault_t" "$LINUX_MM_H" ; then
++      append_config RGB133_CONFIG_HAVE_PAGE_FAULT_HANDLER_RETURN_VM_FAULT_T
++    fi
++    define_if_header_has "rdtsc(void)" "$KERNELBLDDIR/arch/x86/include/asm/tsc.h" RGB133_CONFIG_HAVE_READ_TSC_NO_ARGUMENTS
++    define_if_header_has "struct v4l2_file_operations" "$KERNELBLDDIR/include" RGB133_CONFIG_HAVE_V4L2_FOPS
++    define_if_header_has "struct v4l2_ioctl_ops" "$KERNELBLDDIR/include" RGB133_CONFIG_HAVE_V4L2_IOCTL_OPS
++    define_if_header_has "v4l2_device_register" "$KERNELBLDDIR/include" RGB133_CONFIG_HAVE_NEW_V4L2
++    define_if_header_has "^[[:space:]]*int num;" "$V4L2_DEV_H" RGB133_CONFIG_HAVE_NEW_VDEV_NUM
++    define_if_header_has "dev_parent" "$V4L2_DEV_H" RGB133_CONFIG_HAVE_VDEV_DEV_PARENT
++    define_if_header_has "unlocked_ioctl" "$V4L2_DEV_H" RGB133_CONFIG_HAVE_UNLOCKED_IOCTL_IN_V4L2_FOPS
++    define_if_header_has "VFL_TYPE_VIDEO" "$V4L2_DEV_H" RGB133_CONFIG_HAVE_VFL_TYPE_VIDEO
++    define_if_header_has "timer_delete" "$KERNELBLDDIR/include" RGB133_CONFIG_HAVE_TIMER_DELETE
++    define_if_header_has "timer_container_of" "$KERNELBLDDIR/include" RGB133_CONFIG_HAVE_TIMER_CONTAINER_OF
++    define_if_header_has "vidioc_s_std)(struct file .*v4l2_std_id norm)" "$V4L2_IOCTL_H" RGB133_CONFIG_HAVE_VIDIOC_S_STD_FIX
++    define_if_header_has "snd_card_new(struct device \*parent" "$SOUND_CORE_H" RGB133_CONFIG_HAVE_SND_CARD_NEW_6_PARS
++    define_if_header_has "snd_card_free_when_closed" "$SOUND_CORE_H" RGB133_CONFIG_HAVE_SND_CARD_FREE_WHEN_CLOSED
++    define_if_header_has "int snd_card_free(struct snd_card" "$SOUND_CORE_H" RGB133_CONFIG_HAVE_RETURN_FROM_SND_CARD_FREE
++
++    if header_has "vidioc_query_ext_ctrl" "$V4L2_IOCTL_H" && \
++       ! header_has "(\*vidioc_queryctrl)" "$V4L2_IOCTL_H" ; then
++      append_config RGB133_CONFIG_USE_V4L2_EXT_CTRLS
++    fi
+   ;;
+   *) echo "Invalid argument: $4";;
+ esac
+diff --git a/src/OSAPI.c b/src/OSAPI.c
+index 690a001..2f986ba 100644
+--- a/src/OSAPI.c
++++ b/src/OSAPI.c
+@@ -354,7 +354,11 @@ VOID WaitQueueTimerFn(unsigned long arg);
+ #ifdef RGB133_CONFIG_HAVE_NEW_TIMERS_API
+ VOID WaitQueueTimerFn(struct timer_list* pTimer)
+ {
++#ifdef RGB133_CONFIG_HAVE_TIMER_CONTAINER_OF
++   struct rgb133_timer_holder* pHolder = timer_container_of(pHolder, pTimer, timer);
++#else
+    struct rgb133_timer_holder* pHolder = from_timer(pHolder, pTimer, timer);
++#endif
+    POSEVENT Event = (POSEVENT)pHolder->data;
+ #else
+ VOID WaitQueueTimerFn(unsigned long arg)
+@@ -488,7 +492,11 @@ NTSTATUS OSWaitForSingleObject(PVOID pObject, OSWAIT_REASON WaitReason,
+       if(Timeout)             /* Only if we were asked to use a timeout */
+       {
+          RGB133PRINT((RGB133_LINUX_DBG_IRQ, "OSWaitForSingleObject: Cancel timer(0x%p)\n", pTimer));
++#ifdef RGB133_CONFIG_HAVE_TIMER_DELETE
++         timer_delete(pTimer);
++#else
+          del_timer(pTimer);
++#endif
+       }
+ 
+       /* If we were waiting on a synchronisation event, reset the event (clear) */
+diff --git a/src/rgb133.c b/src/rgb133.c
+index 83f3d93..193bbc9 100644
+--- a/src/rgb133.c
++++ b/src/rgb133.c
+@@ -250,7 +250,7 @@ int rgb133_open(struct inode* inode, struct file* file)
+ 
+ #ifndef RGB133_CONFIG_HAVE_V4L2_FOPS
+    RGB133PRINT((RGB133_LINUX_DBG_TRACE, "rgb133_open: minor(%d), type(%s)\n",
+-         dev->index, v4l2_type_names[V4L2_BUF_TYPE_VIDEO_CAPTURE]));
++         dev->index, rgb133_v4l2_type_name(V4L2_BUF_TYPE_VIDEO_CAPTURE)));
+ #endif /* !RGB133_CONFIG_HAVE_V4L2_FOPS */
+ 
+    if(file->private_data != 0)
+@@ -2379,7 +2379,7 @@ int rgb133_mmap(struct file* file, struct vm_area_struct* vma)
+    }
+ 
+    RGB133PRINT((RGB133_LINUX_DBG_DEBUG, "rgb133_mmap: type(%s), base(0x%lx), size(0x%lx)(%lu)\n",
+-      v4l2_type_names[h->buffertype], vm_base, vm_size, vm_size));
++      rgb133_v4l2_type_name(h->buffertype), vm_base, vm_size, vm_size));
+ 
+    if(!(vma->vm_flags & VM_SHARED))
+    {
+diff --git a/src/rgb133ioctl.c b/src/rgb133ioctl.c
+index f65df38..73a2459 100644
+--- a/src/rgb133ioctl.c
++++ b/src/rgb133ioctl.c
+@@ -1345,7 +1345,7 @@ int rgb133_reqbufs(struct file* file, void* priv, struct v4l2_requestbuffers* re
+       goto out;
+    }
+ 
+-   RGB133PRINT((RGB133_LINUX_DBG_TRACE, "rgb133_reqbufs: setup %u buffers of size(%u) of type(%s)\n", count, size, v4l2_type_names[req->type]));
++   RGB133PRINT((RGB133_LINUX_DBG_TRACE, "rgb133_reqbufs: setup %u buffers of size(%u) of type(%s)\n", count, size, rgb133_v4l2_type_name(req->type)));
+    retval = __rgb133_buffer_reqbuf_setup(h, count, size, req->memory);
+    if (retval < 0)
+    {
+@@ -1396,7 +1396,7 @@ int rgb133_reqbufs(struct file* file, void* priv, struct v4l2_requestbuffers* re
+       }
+    }
+ 
+-   RGB133PRINT((RGB133_LINUX_DBG_LOG, "rgb133_reqbufs: intiialised %u buffers of size(%u) of type(%s)\n", count, size, v4l2_type_names[req->type]));
++   RGB133PRINT((RGB133_LINUX_DBG_LOG, "rgb133_reqbufs: intiialised %u buffers of size(%u) of type(%s)\n", count, size, rgb133_v4l2_type_name(req->type)));
+ 
+    if (req->memory == V4L2_MEMORY_USERPTR)
+    {
+diff --git a/src/rgb133kernel.c b/src/rgb133kernel.c
+index fc53e2e..19ddeb1 100644
+--- a/src/rgb133kernel.c
++++ b/src/rgb133kernel.c
+@@ -300,7 +300,11 @@ int KernelDelTimer(PVOID _pTimer)
+ {
+    struct timer_list* pTimer = (struct timer_list*)_pTimer;
+ 
++#ifdef RGB133_CONFIG_HAVE_TIMER_DELETE
++   return timer_delete(pTimer);
++#else
+    return del_timer(pTimer);
++#endif
+ }
+ 
+ BOOL KernelInitTimer(PVOID _pTimer, PVOID start_routine, PVOID data, unsigned int flags)
+@@ -517,20 +521,12 @@ int KernelPrint(const char *fmt, ...)
+ 
+ void KernelVmFlagsSet(struct vm_area_struct *vma, unsigned long flags)
+ {
+-#ifdef RGB133_CONFIG_HAVE_HAVE_VM_FLAGS_MODIFIERS
+-   vm_flags_set(vma, (vm_flags_t)flags);
+-#else
+-   vma->vm_flags |= flags;
+-#endif
++   *((vm_flags_t *)&vma->vm_flags) |= (vm_flags_t)flags;
+ }
+ 
+ void KernelVmFlagsClear(struct vm_area_struct *vma, unsigned long flags)
+ {
+-#ifdef RGB133_CONFIG_HAVE_HAVE_VM_FLAGS_MODIFIERS
+-   vm_flags_clear(vma, (vm_flags_t)flags);
+-#else
+-   vma->vm_flags &= ~flags;
+-#endif
++   *((vm_flags_t *)&vma->vm_flags) &= ~(vm_flags_t)flags;
+ }
+ 
+ void KernelStrcpy(char *d, const char *s, size_t n)
+diff --git a/src/rgb133timer.c b/src/rgb133timer.c
+index 59f52c5..f45170d 100644
+--- a/src/rgb133timer.c
++++ b/src/rgb133timer.c
+@@ -50,7 +50,11 @@ int rgb133_mod_timer(PTIMERAPI _pTimer, unsigned long expires_ms)
+ 
+ void rgb133_del_timer(struct timer_list* pTimer)
+ {
++#ifdef RGB133_CONFIG_HAVE_TIMER_DELETE
++   timer_delete(pTimer);
++#else
+    del_timer(pTimer);
++#endif
+ }
+ 
+ #ifdef RGB133_CONFIG_HAVE_NEW_TIMERS_API
+diff --git a/src/rgb133v4l2.c b/src/rgb133v4l2.c
+index bfa6f61..44c5a22 100644
+--- a/src/rgb133v4l2.c
++++ b/src/rgb133v4l2.c
+@@ -23,6 +23,76 @@
+ #include "rgb133ioctl.h"
+ #include "rgb133kernel.h"
+ 
++#ifdef RGB133_CONFIG_USE_V4L2_EXT_CTRLS
++static int rgb133_query_ext_ctrl(struct file* file, void* priv,
++   struct v4l2_query_ext_ctrl* qec)
++{
++   struct v4l2_queryctrl qc;
++   int rc;
++
++   memset(&qc, 0, sizeof(qc));
++   qc.id = qec->id;
++
++   rc = rgb133_queryctrl(file, priv, &qc);
++   if(rc)
++      return rc;
++
++   memset(qec, 0, sizeof(*qec));
++   qec->id = qc.id;
++   qec->type = qc.type;
++   memcpy(qec->name, qc.name, sizeof(qec->name));
++   qec->minimum = qc.minimum;
++   qec->maximum = qc.maximum;
++   qec->step = qc.step;
++   qec->default_value = qc.default_value;
++   qec->flags = qc.flags;
++
++   return 0;
++}
++
++static int rgb133_ext_ctrls(struct file* file, void* priv,
++   struct v4l2_ext_controls* ctrls, int set)
++{
++   unsigned int i;
++
++   for(i = 0; i < ctrls->count; i++)
++   {
++      struct v4l2_control ctrl;
++      int rc;
++
++      memset(&ctrl, 0, sizeof(ctrl));
++      ctrl.id = ctrls->controls[i].id;
++      if(set)
++         ctrl.value = ctrls->controls[i].value;
++
++      rc = set ? rgb133_s_ctrl(file, priv, &ctrl) :
++                 rgb133_g_ctrl(file, priv, &ctrl);
++      if(rc)
++      {
++         ctrls->error_idx = i;
++         return rc;
++      }
++
++      if(!set)
++         ctrls->controls[i].value = ctrl.value;
++   }
++
++   return 0;
++}
++
++static int rgb133_g_ext_ctrls(struct file* file, void* priv,
++   struct v4l2_ext_controls* ctrls)
++{
++   return rgb133_ext_ctrls(file, priv, ctrls, 0);
++}
++
++static int rgb133_s_ext_ctrls(struct file* file, void* priv,
++   struct v4l2_ext_controls* ctrls)
++{
++   return rgb133_ext_ctrls(file, priv, ctrls, 1);
++}
++#endif
++
+ #ifndef RGB133_CONFIG_HAVE_V4L2_IOCTL_OPS
+ struct video_device rgb133_defaults = {
+    .owner          = THIS_MODULE,
+@@ -52,10 +122,16 @@ struct video_device rgb133_defaults = {
+    .vidioc_enum_input          = rgb133_enum_input,
+    .vidioc_g_input             = rgb133_g_input,
+    .vidioc_s_input             = rgb133_s_input,
++#ifdef RGB133_CONFIG_USE_V4L2_EXT_CTRLS
++   .vidioc_query_ext_ctrl      = rgb133_query_ext_ctrl,
++   .vidioc_g_ext_ctrls         = rgb133_g_ext_ctrls,
++   .vidioc_s_ext_ctrls         = rgb133_s_ext_ctrls,
++#else
+    .vidioc_queryctrl           = rgb133_queryctrl,
+-   .vidioc_querymenu           = rgb133_querymenu,
+    .vidioc_g_ctrl              = rgb133_g_ctrl,
+    .vidioc_s_ctrl              = rgb133_s_ctrl,
++#endif
++   .vidioc_querymenu           = rgb133_querymenu,
+    .vidioc_streamon            = rgb133_streamon,
+    .vidioc_streamoff           = rgb133_streamoff,
+    .vidioc_g_parm              = rgb133_g_parm,
+@@ -95,10 +171,16 @@ const struct v4l2_ioctl_ops rgb133_ioctl_ops = {
+    .vidioc_enum_input          = rgb133_enum_input,
+    .vidioc_g_input             = rgb133_g_input,
+    .vidioc_s_input             = rgb133_s_input,
++#ifdef RGB133_CONFIG_USE_V4L2_EXT_CTRLS
++   .vidioc_query_ext_ctrl      = rgb133_query_ext_ctrl,
++   .vidioc_g_ext_ctrls         = rgb133_g_ext_ctrls,
++   .vidioc_s_ext_ctrls         = rgb133_s_ext_ctrls,
++#else
+    .vidioc_queryctrl           = rgb133_queryctrl,
+-   .vidioc_querymenu           = rgb133_querymenu,
+    .vidioc_g_ctrl              = rgb133_g_ctrl,
+    .vidioc_s_ctrl              = rgb133_s_ctrl,
++#endif
++   .vidioc_querymenu           = rgb133_querymenu,
+    .vidioc_streamon            = rgb133_streamon,
+    .vidioc_streamoff           = rgb133_streamoff,
+    .vidioc_g_parm              = rgb133_g_parm,

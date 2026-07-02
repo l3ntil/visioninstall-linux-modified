@@ -9,7 +9,7 @@ export ANSIBLE_HOST_KEY_CHECKING=False
 export ANSIBLE_STDOUT_CALLBACK=debug
 
 # The root directory of this project
-ROOT_DIR := $(realpath $(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
+ROOT_DIR := $(CURDIR)
 
 # The path to a copy of the VisionInstall driver.
 VISIONINSTALL_DRIVER_DIR ?= $(ROOT_DIR)/driver
@@ -24,18 +24,18 @@ install: clean download-driver apply-patch install-local
 # Cleans all temporary directories (NOTE: THIS WILL DESTROY THE DRIVER DIRECTORY).
 .PHONY: clean
 clean:
-	@rm -rf $(VISIONINSTALL_DRIVER_DIR)
+	@rm -rf "$(VISIONINSTALL_DRIVER_DIR)"
 
 # Installs the local driver present in the driver directory.
 .PHONY: install-local
 install-local:
-	@cd $(VISIONINSTALL_DRIVER_DIR) && ./scripts/install.kernel -s
+	@cd "$(VISIONINSTALL_DRIVER_DIR)" && ./scripts/install.kernel -s
 
-	@if [[ ! -f $(VISIONINSTALL_DRIVER_DIR)/install.log ]]; then \
+	@if [[ ! -f "$(VISIONINSTALL_DRIVER_DIR)/install.log" ]]; then \
 		echo "File install.log not found, assuming successful installation."; \
 		exit 0; \
 	fi && \
-	if grep -q "FAILED" $(VISIONINSTALL_DRIVER_DIR)/install.log; then \
+	if grep -q "FAILED" "$(VISIONINSTALL_DRIVER_DIR)/install.log"; then \
 		echo "An error has occurred when installing the patched VisionInstall Driver."; \
 		echo "See $(VISIONINSTALL_DRIVER_DIR)/install.log for more details."; \
 		exit 1; \
@@ -63,27 +63,27 @@ init: download-driver apply-patch
 # and creates an initial git commit.
 .PHONY: download-driver
 download-driver: clean
-	@mkdir -p $(VISIONINSTALL_DRIVER_DIR) && \
-		curl -L $(DRIVER_URL) | tar -zx -C $(VISIONINSTALL_DRIVER_DIR) && \
-		cd $(VISIONINSTALL_DRIVER_DIR) && git init && \
+	@mkdir -p "$(VISIONINSTALL_DRIVER_DIR)" && \
+		curl -L "$(DRIVER_URL)" | tar -zx -C "$(VISIONINSTALL_DRIVER_DIR)" && \
+		cd "$(VISIONINSTALL_DRIVER_DIR)" && git init && \
 		git config commit.gpgsign false && \
 		git config user.name "Datapath" && \
 		git config user.email "foo@datapathltd.com" && \
 		git add . && \
 		git commit -a -m "Driver Clone" --allow-empty && \
-		cp $(ROOT_DIR)/hack/driver.gitignore $(VISIONINSTALL_DRIVER_DIR)/.gitignore
+		cp "$(ROOT_DIR)/hack/driver.gitignore" "$(VISIONINSTALL_DRIVER_DIR)/.gitignore"
 
 # Applies the local `driver.patch` file to the local driver directory.
 .PHONY: apply-patch
 apply-patch:
-	@git -C "$(VISIONINSTALL_DRIVER_DIR)" apply --reject --whitespace=fix $(VISIONINSTALL_PATCH_FILE)
+	@git -C "$(VISIONINSTALL_DRIVER_DIR)" apply --reject --whitespace=fix "$(VISIONINSTALL_PATCH_FILE)"
 
 # Generates a local `driver.patch` file from the local driver directory.
 .PHONY: generate-patch
 generate-patch:
-	@cd $(VISIONINSTALL_DRIVER_DIR) && git add . && git reset -- .gitignore
-	@git -C "$(VISIONINSTALL_DRIVER_DIR)" diff \
-		$(shell git -C $(VISIONINSTALL_DRIVER_DIR) rev-list --max-parents=0 HEAD) > $(VISIONINSTALL_PATCH_FILE)
+	@cd "$(VISIONINSTALL_DRIVER_DIR)" && git add . && git reset -- .gitignore
+	@git -C "$(VISIONINSTALL_DRIVER_DIR)" diff --no-ext-diff \
+		"$$(git -C "$(VISIONINSTALL_DRIVER_DIR)" rev-list --max-parents=0 HEAD)" > "$(VISIONINSTALL_PATCH_FILE)"
 
 $(VISIONINSTALL_DRIVER_DIR): download-driver
 
