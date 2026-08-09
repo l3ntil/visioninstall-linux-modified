@@ -1,4 +1,14 @@
+
+
 # visioninstall-linux-modified
+
+>>> [!warning] Use at your own risk! 
+
+This is a community-maintained project and more than likely has some issues.
+
+Before using this patch, make sure you're willing to accept the risks that come iwth it. It is unlikely to brick your Datapath cards but you can never be too careful!
+
+>>>
 
 This project contains a patch that allows the [Datapath VisionInstall](https://www.datapathsoftware.com/downloads/?_sft_releases=current&_sft_product_category=vision-capture-cards) drivers to run on newer Linux kernel versions than are officially supported.
 
