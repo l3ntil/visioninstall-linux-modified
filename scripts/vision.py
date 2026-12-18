@@ -8,6 +8,7 @@ import os
 import platform
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import tarfile
@@ -307,10 +308,30 @@ def download(lock_path, cache):
             if hashlib.file_digest(stream, 'sha256').hexdigest() == expected:
                 return path
 
+    # Datapath returns 403 for urllib's default user agent.
+    request = urllib.request.Request(
+        url,
+        headers={
+            'User-Agent': 'visioninstall-linux-modified (+https://gitlab.com/l3ntil/visioninstall-linux-modified)'
+        },
+    )
+
+    context = None
+
+    if sys.platform == 'darwin' and not {'SSL_CERT_FILE', 'SSL_CERT_DIR'}.intersection(os.environ):
+        # Some macOS Python builds ship without their own CA bundle.
+        paths = ssl.get_default_verify_paths()
+
+        if not paths.cafile and not paths.capath and Path('/etc/ssl/cert.pem').is_file():
+            context = ssl.create_default_context(cafile='/etc/ssl/cert.pem')
+
     fd, tmp = tempfile.mkstemp(prefix='download-', dir=cache)
 
     try:
-        with os.fdopen(fd, 'wb') as output, urllib.request.urlopen(url, timeout=120) as response:
+        with (
+            os.fdopen(fd, 'wb') as output,
+            urllib.request.urlopen(request, timeout=120, context=context) as response,
+        ):
             if not response.geturl().startswith('https://'):
                 raise WorkflowError('Download redirected away from HTTPS')
 
