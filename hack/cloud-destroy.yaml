@@ -1,12 +1,21 @@
 ---
-- name: Destroy Build VM
+- name: Remove the temporary builder
   hosts: localhost
-  vars:
-    linode_label: visioninstall-builder
+  connection: local
+  gather_facts: false
+
   tasks:
-    - name: Ensure the test instance is created
-      no_log: true
-      linode.cloud.instance:
-        label: "{{ linode_label }}"
-        state: absent
-      register: vm_destroy
+    - name: Require persistent instance identity
+      ansible.builtin.assert:
+        that: cloud_state_path is defined
+        fail_msg: Set cloud_state_path to the state.json file for this run.
+
+    - name: Verify ownership and delete the recorded instance ID
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/cloud.py"
+          - destroy
+          - --state
+          - "{{ cloud_state_path }}"
+      changed_when: true

@@ -1,3 +1,11 @@
 install.log
 config.log
+
 driver/
+.build/
+artifacts/
+
+__pycache__/
+*.pyc
+
+.worktrees/

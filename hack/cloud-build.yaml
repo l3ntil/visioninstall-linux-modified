@@ -1,174 +1,23 @@
 ---
-- name: Deploy Build VM
+- name: Compile on a temporary builder
   hosts: localhost
-  vars:
-    ssh_public_key_path: ~/.ssh/id_ed25519.pub
+  connection: local
+  gather_facts: false
 
-    linode_label: visioninstall-builder
-    linode_type: g6-standard-2
-    linode_tags:
-      - visioninstall-builder
-    linode_region: us-mia
   tasks:
-    - name: Ensure the test instance is created
-      no_log: true
-      linode.cloud.instance:
-        label: "{{ linode_label }}"
-        type: "{{ linode_type }}"
-        region: "{{ linode_region }}"
-        authorized_keys:
-          - "{{ lookup('ansible.builtin.file', ssh_public_key_path) }}"
-        image: linode/arch
-        tags: "{{ linode_tags }}"
-        booted: true
-        state: present
-      register: vm_create
-
-    - name: Wait for SSH to be ready
-      wait_for: host="{{ vm_create.instance.ipv4[0] }}" port=22 delay=1  timeout=300
-
-    - name: Append host to the in-memory inventory
-      no_log: true
-      add_host:
-        hostname: "{{ linode_label }}"
-        ansible_host: "{{ vm_create.instance.ipv4[0] }}"
-        groups: builder
-        ansible_user: root
-        ansible_ssh_retries: 50
-        linode_label: "{{ linode_label }}"
-
-- name: Update the system's kernel and packages
-  hosts: builder
-  tasks:
-    - name: Update the mirrorlist
-      become: yes
-      shell: |
-        curl -o /etc/pacman.d/mirrorlist 'https://archlinux.org/mirrorlist/?country=US&protocol=http&protocol=https&ip_version=4' && \
-        sed -i 's/^#//g' /etc/pacman.d/mirrorlist
-
-    - name: Install archlinux-keyring
-      become: yes
-      community.general.pacman:
-        name:
-          - archlinux-keyring
-        state: present
-
-    - name: Update the system packages
-      become: yes
-      community.general.pacman:
-        upgrade: true
-      register: upgrade
-
-    - name: Update repositories and install necessary packages
-      become: yes
-      community.general.pacman:
-        name:
-          - base-devel
-          - rsync
-          - pahole
-          - linux-headers
-          - qt5-base
-        state: present
-
-    - name: Determine whether the current kernel matches the available headers
-      shell: '[[ -d /lib/modules/$(uname -r) ]] && echo "1" || echo "0"'
-      register: kernel_match
-
-    - name: Store whether this VM needs a reboot
-      set_fact:
-        needs_reboot: "{{ '0' in kernel_match.stdout }}"
-
-- name: Reboot the VM if necessary
-  hosts: localhost
-  tasks:
-    - block:
-      - name: Reboot the test instance
-        linode.cloud.api_request:
-          path: "linode/instances/{{ vm_create.instance.id }}/reboot"
-          method: POST
-
-      - name: Wait for the VM to start rebooting
-        linode.cloud.instance_info:
-          id: "{{ vm_create.instance.id }}"
-        register: vm_refresh
-        until: vm_refresh.instance.status != "running"
-        retries: 10
-        delay: 2
-
-      - name: Wait for the VM to enter running status
-        linode.cloud.instance_info:
-          id: "{{ vm_create.instance.id }}"
-        register: vm_refresh
-        until: vm_refresh.instance.status == "running"
-        retries: 30
-        delay: 5
-
-      - wait_for: host="{{ vm_create.instance.ipv4[0] }}" port=22 delay=1 timeout=300
-
-      when:
-        - hostvars[vm_create.instance.label]["needs_reboot"] == True
-
-- name: Build the VisionInstall driver
-  hosts: builder
-  vars:
-    local_driver_path: "{{ playbook_dir }}/../driver/"
-    local_install_log_path: "{{ playbook_dir }}/../install.log"
-    local_config_log_path: "{{ playbook_dir }}/../config.log"
-  tasks:
-    - block:
-      - set_fact:
-          run_id: "{{ ansible_date_time.epoch }}"
-
-      - set_fact:
-          driver_path: "/builds/driver-{{ run_id }}"
-
-      - name: Ensure builds directory exists
-        ansible.builtin.file:
-          path: /builds
-          state: directory
-
-      - name: Copy the local project to the remote
-        synchronize:
-          src: "{{ local_driver_path }}"
-          dest: "{{ driver_path }}"
-          rsync_opts:
-            - "--exclude=.git"
-
-      - name: Attempt to install the driver
-        shell: "./scripts/install.kernel -sh"
-        args:
-          chdir: "{{ driver_path }}"
-        register: build
-        failed_when: 'build.rc != 0'
-
-      - name: Validate that "FAILED" does not occur in logs
-        shell: |
-          if [ -f install.log ]; then
-            ! grep -qF 'FAILED' install.log
-          fi
-        args:
-          chdir: "{{ driver_path }}"
-
-      always:
-        - name: Show install diagnostics
-          shell: |
-            for log in install.log config.log; do
-              echo "=== $log tail ==="
-              tail -n 160 "{{ driver_path }}/$log" 2>/dev/null || true
-            done
-          changed_when: false
-          failed_when: false
-
-        - name: Copy install log to local machine
-          fetch:
-            src: "{{ driver_path }}/install.log"
-            dest: "{{ local_install_log_path }}"
-            flat: yes
-            fail_on_missing: false
-
-        - name: Copy config log to local machine
-          fetch:
-            src: "{{ driver_path }}/config.log"
-            dest: "{{ local_config_log_path }}"
-            flat: yes
-            fail_on_missing: false
+    - name: Build the kernel matrix
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - "{{ playbook_dir }}/cloud.py"
+          - build
+          - --normal-only
+          - --source
+          - "{{ cloud_source | default(playbook_dir + '/../driver') }}"
+          - --output
+          - "{{ cloud_output | default(playbook_dir + '/../artifacts/cloud') }}"
+          - --region
+          - "{{ cloud_region | default('us-mia') }}"
+          - --type
+          - "{{ cloud_type | default('g6-standard-2') }}"
+      changed_when: true

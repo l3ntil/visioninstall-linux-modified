@@ -1,0 +1,14 @@
+{
+  "controller_image": "docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c",
+  "debian_snapshot": "20260901T000000Z",
+  "python_dependencies": [],
+  "guest_image": "linode/arch",
+  "guest_packages": "Rolling current + LTS: exact resolved versions and image metadata recorded in each manifest/state; intentionally not claimed reproducible across dates.",
+  "verified_at": "2026-09-13",
+  "vendor_release": "7.35.0.65127",
+  "guest_application_dependencies": {
+    "vision": "qt6-base (qmake6)",
+    "overlay": "cairo",
+    "verification": "openssl, kmod, zstd"
+  }
+}

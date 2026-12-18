@@ -1,0 +1,2 @@
+# Exported verbatim from a vendor tree with mixed LF and CRLF and diff context.
+driver.patch -text -whitespace

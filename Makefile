@@ -1,90 +1,83 @@
-# The URL to download the official Vision drivers from
-DRIVER_URL ?= https://www.datapathsoftware.com/supportdownloads/linux/vision-driver-app/VisionInstall-7.28.0.7402.tar.gz
-
-# The ansible-playbook arguments to use with the cloud-build and cloud-destroy targets.
-ANSIBLE_ARGS ?=
-
-# Configuration for the cloud-build and cloud-destroy targets below.
-export ANSIBLE_HOST_KEY_CHECKING=False
-export ANSIBLE_STDOUT_CALLBACK=debug
-
-# The root directory of this project
+PYTHON ?= python3
 ROOT_DIR := $(CURDIR)
 
-# The path to a copy of the VisionInstall driver.
 VISIONINSTALL_DRIVER_DIR ?= $(ROOT_DIR)/driver
-
-# The path to the patch file containing this project's changes
 VISIONINSTALL_PATCH_FILE ?= $(ROOT_DIR)/driver.patch
+BUILD_DIR ?= $(ROOT_DIR)/.build/driver
+ARTIFACT_DIR ?= $(ROOT_DIR)/artifacts
 
-# Fully installs this driver on the local machine.
-.PHONY: install
-install: clean download-driver apply-patch install-local
+KERNELRELEASE ?= $(shell uname -r)
+JOBS ?= 2
 
-# Cleans all temporary directories (NOTE: THIS WILL DESTROY THE DRIVER DIRECTORY).
-.PHONY: clean
-clean:
-	@rm -rf "$(VISIONINSTALL_DRIVER_DIR)"
+VISION = $(PYTHON) "$(ROOT_DIR)/scripts/vision.py"
+SOURCE_ARGS = --source "$(VISIONINSTALL_DRIVER_DIR)" --patch "$(VISIONINSTALL_PATCH_FILE)"
+COMMON = $(SOURCE_ARGS) --build-dir "$(BUILD_DIR)"
 
-# Installs the local driver present in the driver directory.
-.PHONY: install-local
-install-local:
-	@cd "$(VISIONINSTALL_DRIVER_DIR)" && ./scripts/install.kernel -s
+.NOTPARALLEL:
+.DEFAULT_GOAL := help
 
-	@if [[ ! -f "$(VISIONINSTALL_DRIVER_DIR)/install.log" ]]; then \
-		echo "File install.log not found, assuming successful installation."; \
-		exit 0; \
-	fi && \
-	if grep -q "FAILED" "$(VISIONINSTALL_DRIVER_DIR)/install.log"; then \
-		echo "An error has occurred when installing the patched VisionInstall Driver."; \
-		echo "See $(VISIONINSTALL_DRIVER_DIR)/install.log for more details."; \
-		exit 1; \
-	else \
-		echo "Successfully installed patched VisionInstall driver."; \
-	fi
+.PHONY: help init download-driver apply-patch generate-patch verify-patch
+.PHONY: prepare clean build install install-local doctor snapshot
+.PHONY: cloud-build cloud-destroy package dkms-package
 
-# Attempts to build the driver in a cloud VM (Linode).
-# This is primarily use for CI/nightly testing purposes.
-.PHONY: cloud-build
-cloud-build:
-	@ansible-playbook $(ANSIBLE_ARGS) hack/cloud-build.yaml
+help:
+	@echo 'Keep live DMA disabled on affected E2S cards.'
+	@echo
+	@echo 'snapshot        List PCI devices without loading the driver'
+	@echo 'init            Download and patch the vendor sources'
+	@echo 'doctor          Check build requirements'
+	@echo 'build           Compile a copy of the driver'
+	@echo 'install         Install the module. It may load at boot.'
+	@echo 'clean           Remove the build directory'
+	@echo
+	@echo 'generate-patch  Export changes from the driver checkout'
+	@echo 'verify-patch    Compare the checkout with a freshly applied patch'
 
-# Attempts to build the driver in a cloud VM (Linode).
-# This is primarily use for CI/nightly testing purposes.
-.PHONY: cloud-destroy
-cloud-destroy:
-	@ansible-playbook $(ANSIBLE_ARGS) hack/cloud-destroy.yaml
+init:
+	@$(VISION) init $(COMMON)
 
-# Init initializes downloads the stock VisionInstall to the drivers path and applies the local patch file.
-.PHONY: init
-init: download-driver apply-patch
+download-driver:
+	@$(VISION) download $(COMMON)
 
-# Downloads the pinned VisionInstall driver, extracts it to the driver directory,
-# and creates an initial git commit.
-.PHONY: download-driver
-download-driver: clean
-	@mkdir -p "$(VISIONINSTALL_DRIVER_DIR)" && \
-		curl -L "$(DRIVER_URL)" | tar -zx -C "$(VISIONINSTALL_DRIVER_DIR)" && \
-		cd "$(VISIONINSTALL_DRIVER_DIR)" && git init && \
-		git config commit.gpgsign false && \
-		git config user.name "Datapath" && \
-		git config user.email "foo@datapathltd.com" && \
-		git add . && \
-		git commit -a -m "Driver Clone" --allow-empty && \
-		cp "$(ROOT_DIR)/hack/driver.gitignore" "$(VISIONINSTALL_DRIVER_DIR)/.gitignore"
-
-# Applies the local `driver.patch` file to the local driver directory.
-.PHONY: apply-patch
 apply-patch:
-	@git -C "$(VISIONINSTALL_DRIVER_DIR)" apply --reject --whitespace=fix "$(VISIONINSTALL_PATCH_FILE)"
+	@$(VISION) apply $(COMMON)
 
-# Generates a local `driver.patch` file from the local driver directory.
-.PHONY: generate-patch
 generate-patch:
-	@cd "$(VISIONINSTALL_DRIVER_DIR)" && git add . && git reset -- .gitignore
-	@git -C "$(VISIONINSTALL_DRIVER_DIR)" diff --no-ext-diff \
-		"$$(git -C "$(VISIONINSTALL_DRIVER_DIR)" rev-list --max-parents=0 HEAD)" > "$(VISIONINSTALL_PATCH_FILE)"
+	@$(VISION) export $(COMMON)
 
-$(VISIONINSTALL_DRIVER_DIR): download-driver
+verify-patch:
+	@$(VISION) verify $(COMMON)
 
-$(VISIONINSTALL_DRIVER_UPSTREAM_DIR): download-driver
+prepare:
+	@$(VISION) prepare $(COMMON)
+
+clean:
+	@$(VISION) clean $(COMMON)
+
+build install:
+	@$(VISION) $@ $(COMMON) --kernel "$(KERNELRELEASE)" --jobs "$(JOBS)"
+
+install-local: install
+
+doctor:
+	@$(VISION) doctor $(COMMON) --kernel "$(KERNELRELEASE)"
+
+snapshot:
+	@$(PYTHON) "$(ROOT_DIR)/scripts/e2s_snapshot.py"
+
+cloud-build: verify-patch
+	@$(PYTHON) "$(ROOT_DIR)/hack/cloud.py" build --normal-only \
+		--patch "$(VISIONINSTALL_PATCH_FILE)" --source "$(VISIONINSTALL_DRIVER_DIR)" \
+		--output "$(ARTIFACT_DIR)/cloud"
+
+cloud-destroy:
+	@test -n "$(STATE)" || { echo 'STATE=/path/to/state.json required' >&2; exit 1; }
+
+	@$(PYTHON) "$(ROOT_DIR)/hack/cloud.py" destroy --state "$(STATE)"
+
+package dkms-package:
+	@test -n "$(VERSION)" || { echo 'VERSION required' >&2; exit 1; }
+
+	@$(PYTHON) "$(ROOT_DIR)/scripts/package.py" source $(SOURCE_ARGS) \
+		--output "$(ARTIFACT_DIR)/visioninstall-$(if $(filter dkms-package,$@),dkms-)$(VERSION).tar.gz" \
+		--version "$(VERSION)" $(if $(filter dkms-package,$@),--dkms)

@@ -1,85 +1,61 @@
-
-
 # visioninstall-linux-modified
 
->>> [!warning] Use at your own risk! 
+Linux patches for [Datapath VisionInstall 7.35.0.65127](https://www.datapathsoftware.com/downloads/linux-visioninstall-v7-35-0/).
+Development happens on [GitLab](https://gitlab.com/l3ntil/visioninstall-linux-modified).
 
-This is a community-maintained project and more than likely has some issues.
+**Keep live DMA disabled on affected VisionRGB-E2S cards.** Capture attempts
+have coincided with hard resets. The default mode returns empty buffers
+marked `V4L2_BUF_FLAG_ERROR`. For a read-only PCI inventory, run `make snapshot`
+on Linux or [e2s_windows.ps1](scripts/e2s_windows.ps1) on Windows.
 
-Before using this patch, make sure you're willing to accept the risks that come iwth it. It is unlikely to brick your Datapath cards but you can never be too careful!
+## Build
 
->>>
+Use x86-64 Linux with a non-RT kernel, matching headers and compiler, Git,
+make, Python 3.12+, kmod, OpenSSL, libelf development headers, bc and pahole.
+Kbuild needs paths without spaces.
 
-This project contains a patch that allows the [Datapath VisionInstall](https://www.datapathsoftware.com/downloads/?_sft_releases=current&_sft_product_category=vision-capture-cards) drivers to run on newer Linux kernel versions than are officially supported.
-
-## Installation
-
-1. Ensure you have the following packages installed:
-
-* `base-devel`
-* `linux-headers`
-* `make`
-* `pahole`
-* `qt5-base`
-
-**NOTE: These packages are specific to Arch Linux. 
-If you're not using Arch Linux, you will need to install the equivalent packages provided by your distribution.**
-
-2. Clone this repository:
-
-```shell
-git clone --branch v0.1.0 https://gitlab.com/l3ntil/visioninstall-linux-modified.git
-```
-
-3. Enter the cloned repository:
-
-```shell
-cd visioninstall-linux-modified
-```
-
-4. Run the `install` target:
-
-```shell
-make install
-```
-
-5. You're done!
-
-## Development
-
-### Setting Up
-
-1. Ensure you have the following packages listed in the [Installation section](#installation) installed on your local machine.
-
-2. Clone the repository:
-
-```shell
-git clone git@gitlab.com:l3ntil/visioninstall-linux-modified.git
-```
-
-3. Enter the repository:
-
-```shell
-cd visioninstall-linux-modified
-```
-
-4. Run the `init` target to download the stack VisionInstall driver and apply the local patch:
-
-```shell
+```sh
 make init
+make verify-patch
+make doctor
+make build
 ```
 
-5. Once you've made your changes, run the `install` target to install the modified module locally:
+Skip `make init` if you already have the patched sources in `driver/`.
+It downloads the vendor archive and checks it against [driver.lock.json](driver.lock.json).
+Review the vendor licence before using the bundled binaries.
 
-```shell
-make install-local
+Set `KERNELRELEASE` to build for another kernel. To stage the module without
+installing it on the host, use a fresh directory.
+
+```sh
+make install INSTALL_MOD_PATH="$PWD/.build/stage"
 ```
 
-### Refreshing the Patch File
+**Do not load a module with objtool warnings.** The precompiled vendor
+objects still trigger these warnings. Check `.build/driver/install.log`.
+Without `INSTALL_MOD_PATH`, `make install` targets the host and refuses
+builds with objtool warnings. An installed module can load at boot.
 
-This project uses `git diff` to generate patch files for any changes made to the local `driver` directory.
+The separate vendor installer also writes runtime firmware. Keep firmware
+and driver versions together. Neither installer flashes the card.
 
-Before committing changes, be sure to run `make generate-patch` to refresh the patch file with your local changes.
-This is necessary because the `driver` directory is NOT tracked by Git.
+## Update the patch
 
-**NOTE: In the future this will be validated automatically with pre-commit hooks.**
+Edit `driver/`, then run both commands from the project root.
+Check the diff for new files before committing.
+
+```sh
+make generate-patch
+make verify-patch
+```
+
+## Cloud builds
+
+`make cloud-build` uploads the patched vendor sources to a **billable Linode VM**.
+Check redistribution permissions first. Set `LINODE_TOKEN` locally and keep
+the downloaded artifacts private. Protected GitLab builds require `CLOUD_BUILD=1`.
+
+If cleanup fails, retry with `make cloud-destroy STATE=artifacts/cloud/RUN/state.json`.
+Schedule a protected hourly pipeline with `CLOUD_SWEEP=1` to remove expired VMs
+after runner failures.

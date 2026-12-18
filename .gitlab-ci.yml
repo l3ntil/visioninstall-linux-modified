@@ -1,30 +1,72 @@
 stages:
   - build
+  - cleanup
+
+default:
+  image: docker.io/library/python:3.12.12-slim-bookworm@sha256:593bd06efe90efa80dc4eee3948be7c0fde4134606dd40d8dd8dbcade98e669c
+
+  before_script:
+    # Only the pinned snapshot uses expired release metadata.
+    - rm -f /etc/apt/sources.list.d/debian.sources
+    - printf '%s\n' 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian/20260901T000000Z bookworm main' 'deb [check-valid-until=no] https://snapshot.debian.org/archive/debian-security/20260901T000000Z bookworm-security main' > /etc/apt/sources.list
+    - apt-get update
+    - apt-get install -y --no-install-recommends openssh-client make git curl ca-certificates gcc g++ patch openssl
+
+linux-build:
+  stage: build
+  image: docker.io/library/debian:trixie-slim
+
+  before_script:
+    - apt-get update
+    - apt-get install -y --no-install-recommends ca-certificates git python3 build-essential linux-headers-amd64 kmod openssl libelf-dev bc pahole patch pkg-config libssl-dev
+
+  script:
+    - make init
+    - make verify-patch
+    - set -- /lib/modules/*-amd64
+    - test "$#" = 1 && test -f "$1/build/Makefile"
+    - make install KERNELRELEASE="$(basename "$1")" INSTALL_MOD_PATH="$CI_PROJECT_DIR/.build/stage"
+    - test -n "$(find .build/stage -name 'rgb133.ko*' -print -quit)"
+
+  rules:
+    - if: '$CLOUD_SWEEP != "1"'
 
 cloud-build:
   stage: build
-  image: docker.io/library/python:3.12-alpine3.19
-  # Sometimes installs time out
-  retry: 2
+  timeout: 90m
+
   variables:
-    LINODE_TOKEN: $LINODE_TOKEN
-    SSH_KEY_PATH: ${CI_PROJECT_DIR}/.cloud_key_${CI_JOB_ID}
-    BUILDER_LABEL: ci-visioninstall-builder-${CI_JOB_ID}
-  artifacts:
-    paths:
-      - ${CI_PROJECT_DIR}/install.log
-      - ${CI_PROJECT_DIR}/config.log
-  before_script:
-    - apk add make openssh-keygen curl git openssh rsync
-    - pip install ansible -r https://raw.githubusercontent.com/linode/ansible_linode/main/requirements.txt
-    - ansible-galaxy collection install linode.cloud
+    RUNNER_SCRIPT_TIMEOUT: 70m
+    RUNNER_AFTER_SCRIPT_TIMEOUT: 10m
+
   script:
-    - ssh-keygen -q -t ed25519 -N '' -f "${SSH_KEY_PATH}"
-    - 'eval "$(ssh-agent)"'
-    - ssh-add ${SSH_KEY_PATH}
     - make init
-    - make ANSIBLE_ARGS='-v --extra-vars="ssh_public_key_path=${SSH_KEY_PATH}.pub linode_label=${BUILDER_LABEL}"' cloud-build
+    - make cloud-build
+
   after_script:
-    - make ANSIBLE_ARGS='-v --extra-vars="linode_label=${BUILDER_LABEL}"' cloud-destroy
+    # Retry cleanup if the runner cancelled cloud.py.
+    - if [ -d artifacts/cloud ]; then find artifacts/cloud -name state.json -exec python3 hack/cloud.py destroy --state '{}' \;; fi
+
+  artifacts:
+    when: always
+    expire_in: 30 days
+    paths:
+      - artifacts/cloud/
+
   rules:
-    - if: $CI_COMMIT_REF_PROTECTED == "true"
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CLOUD_SWEEP != "1" && $CLOUD_BUILD == "1"'
+
+# Run hourly on a protected ref to clean up after runner failures.
+cloud-expired-cleanup:
+  stage: cleanup
+
+  script:
+    - python3 hack/cloud.py sweep --output artifacts/cloud-cleanup
+
+  artifacts:
+    when: always
+    paths:
+      - artifacts/cloud-cleanup/
+
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule" && $CI_COMMIT_REF_PROTECTED == "true" && $CLOUD_SWEEP == "1"'

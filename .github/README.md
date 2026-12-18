@@ -1,7 +1,4 @@
-# ⚠️ Read-only mirror
+# Read-only mirror
 
-> [!IMPORTANT]\
-> This repository is automatically mirrored from [GitLab](https://gitlab.com/l3ntil/visioninstall-linux-modified) for visibility.\
-> All development and releases take place upstream.
->
-> Please submit issues, feature requests, and merge requests on GitLab.
+Development and releases are on [GitLab](https://gitlab.com/l3ntil/visioninstall-linux-modified).
+Please file issues and submit merge requests there.

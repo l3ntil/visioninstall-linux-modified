@@ -1,0 +1,8 @@
+{
+  "version": "7.35.0.65127",
+  "url": "https://www.datapathsoftware.com/supportdownloads/linux/vision-driver-app/VisionInstall-7.35.0.65127.tar.gz",
+  "sha256": "2187ffe9e660eee016eb737b94a0138e3feaf36c3ca4146936316be41f744791",
+  "recorded_at": "2026-09-13",
+  "verification": "SHA-256 recorded from HTTPS vendor archive; no vendor signature supplied.",
+  "baseline_tree": "a4a004785dc7e2930aff641bcfaf73bed95148cb"
+}
